@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 || ! $1 =~ ^[A-Za-z0-9._-]+:/[A-Za-z0-9_./-]*$ || ! $2 =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; then
-    echo "Usage: bash install.sh NAS_HOST:/export/path AA:BB:CC:DD:EE:FF" >&2
+if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^[A-Za-z0-9._-]+:/[A-Za-z0-9_./-]*$ ]]; then
+    echo "Usage: bash install.sh NAS_HOST:/export/path [AA:BB:CC:DD:EE:FF]" >&2
+    exit 2
+fi
+earbuds_mac="${2:-}"
+if [[ -n $earbuds_mac && ! $earbuds_mac =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; then
+    echo "Invalid Bluetooth address: $earbuds_mac" >&2
     exit 2
 fi
 if [[ $EUID == 0 || -z ${XDG_RUNTIME_DIR:-} ]]; then
@@ -74,11 +79,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now mnt-bedside.automount
 
 install -m 644 "$source_dir/player.py" "$app_dir/player.py"
+install -m 644 "$source_dir/bluetooth.py" "$app_dir/bluetooth.py"
 if [[ ! -e "$config_dir/config.json" ]]; then
     cat > "$config_dir/config.json" <<EOF
 {
   "media_root": "/mnt/bedside",
-  "earbuds_mac": "${2^^}",
+  "earbuds_mac": "${earbuds_mac^^}",
   "gpio": 17,
   "bind": "0.0.0.0",
   "port": 8080,
@@ -87,7 +93,7 @@ if [[ ! -e "$config_dir/config.json" ]]; then
 }
 EOF
 else
-    echo "Existing config kept at $config_dir/config.json. Update the earbud MAC there if it changed."
+    echo "Existing config kept at $config_dir/config.json."
 fi
 install -m 644 "$source_dir/bedside-player.service" "$HOME/.config/systemd/user/bedside-player.service"
 systemctl --user daemon-reload
@@ -97,4 +103,4 @@ systemctl --user enable bedside-player.service
 if id -nG | tr ' ' '\n' | grep -qx gpio; then
     systemctl --user restart bedside-player.service
 fi
-echo "Pair and trust the earbuds with bluetoothctl, then open http://$(hostname):8080 or use the Pi's IP address."
+echo "Open http://$(hostname):8080 or use the Pi's IP address to pair earbuds and choose shows."

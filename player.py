@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from bluetooth import pair_device, scan_devices
+
 
 MEDIA = {".mkv", ".mp4", ".m4v", ".avi", ".webm", ".mov", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav"}
 
@@ -80,11 +82,14 @@ class Player:
         self.rotation = []
         self.index = 0
         self.sink = None
+        self.earbuds_mac = None
+        self.bluetooth_lock = threading.Lock()
+        self.devices = {}
 
     def bluetooth_sink(self):
         result = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True,
                                 text=True, timeout=2, check=True)
-        device = self.config["earbuds_mac"].upper().replace(":", "_")
+        device = self.earbuds_mac.upper().replace(":", "_")
         for line in result.stdout.splitlines():
             fields = line.split()
             if len(fields) > 1 and fields[1].split(".")[1:2] == [device]:
@@ -110,6 +115,10 @@ class Player:
 
     def start(self):
         selected = self.state.snapshot()
+        self.earbuds_mac = selected.get("earbuds_mac") or self.config.get("earbuds_mac")
+        if not self.earbuds_mac:
+            self.status = "Pair earbuds on this page before starting playback."
+            return
         if not selected.get("folders"):
             self.status = "Select at least one show folder on this page."
             return
@@ -152,7 +161,7 @@ class Player:
                 self.stop("Earbuds did not connect. Take them out of the case and press again.")
             else:
                 subprocess.run(["bluetoothctl", "--timeout", "3", "connect",
-                                self.config["earbuds_mac"]], stdout=subprocess.DEVNULL,
+                                self.earbuds_mac], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=5, check=False)
             self.next_check = time.monotonic() + 1
         if self.process is None:
@@ -204,15 +213,18 @@ h1{font-size:2.3rem;letter-spacing:-.04em;margin-bottom:.5rem}
 fieldset{border:1px solid #484357;border-radius:12px;padding:1rem;margin:1.5rem 0}
 label{display:flex;align-items:center;gap:.75rem;padding:.65rem 0;cursor:pointer}
 input{width:1.2rem;height:1.2rem;accent-color:#c6a8ff}
+select{display:block;max-width:100%;margin:.75rem 0;padding:.4rem;font:inherit}
 button{background:#c6a8ff;color:#221737;border:0;border-radius:8px;font:inherit;
 font-weight:700;padding:.75rem 1.1rem;cursor:pointer}
 a{color:#d9c9fb;margin-left:1rem}
 </style>
 <main><h1>Bedside Player</h1><p class="status">{status}</p>{notice}
-{form}</main></html>"""
+{bluetooth}{form}</main></html>"""
 
 
 def handler_for(player, token):
+    token_input = f'<input type="hidden" name="token" value="{token}">'
+
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, page):
             body = page.encode("utf-8")
@@ -228,7 +240,38 @@ def handler_for(player, token):
             if self.path.split("?")[0] != "/":
                 self.send_error(404)
                 return
-            notice = '<p role="status">Selection saved.</p>' if self.path == "/?saved=1" else ""
+            messages = {
+                "/?saved=1": "Selection saved.",
+                "/?bluetooth=scanned": "Scan finished. Select your earbuds below.",
+                "/?bluetooth=paired": "Earbuds paired. The next playback start will use them.",
+            }
+            self.render(messages.get(self.path, ""))
+
+        def render(self, message="", status=200):
+            notice = f'<p role="status">{escape(message)}</p>' if message else ""
+            selection = player.state.snapshot()
+            address = selection.get("earbuds_mac") or player.config.get("earbuds_mac")
+            devices = player.devices
+            name = devices.get(address) or selection.get("earbuds_name") or address
+            current = f"Selected: {name}" if address else "No earbuds selected."
+            bluetooth = (
+                f'<fieldset><legend>Bluetooth earbuds</legend><p>{escape(current)}</p>'
+                '<p>Put the earbuds in pairing mode before scanning.</p>'
+                f'<form method="post" action="/bluetooth/scan">{token_input}'
+                '<button>Scan for earbuds</button></form>'
+            )
+            if devices:
+                options = "".join(
+                    f'<option value="{mac}">{escape(name)} ({mac})</option>'
+                    for mac, name in devices.items()
+                )
+                bluetooth += (
+                    f'<form method="post" action="/bluetooth/pair">{token_input}'
+                    f'<label for="device">Bluetooth device</label><select id="device" name="device" required>'
+                    f'<option value="">Choose your earbuds</option>{options}</select>'
+                    '<button>Pair and use earbuds</button></form>'
+                )
+            bluetooth += "</fieldset>"
             try:
                 selected = set(player.state.snapshot().get("folders", []))
                 options = []
@@ -240,15 +283,16 @@ def handler_for(player, token):
                         '<fieldset><legend>Shows in rotation</legend>'
                         + ("".join(options) or "<p>No show folders found.</p>")
                         + '</fieldset><button>Save rotation</button><a href="/">Refresh</a></form>')
-                code = 200
             except OSError:
                 form = '<p>The media share is unavailable.</p><a href="/">Retry</a>'
-                code = 503
-            self.reply(code, PAGE.replace("{status}", escape(player.status))
+                status = 503 if status == 200 and not message else status
+            self.reply(status, PAGE.replace("{bluetooth}", bluetooth)
+                       .replace("{status}", escape(player.status))
                        .replace("{notice}", notice).replace("{form}", form))
 
         def do_POST(self):
-            if self.path.split("?")[0] != "/":
+            path = self.path.split("?")[0]
+            if path not in {"/", "/bluetooth/scan", "/bluetooth/pair"}:
                 self.send_error(404)
                 return
             try:
@@ -263,6 +307,9 @@ def handler_for(player, token):
             if not hmac.compare_digest(supplied.encode(), token.encode()):
                 self.send_error(403)
                 return
+            if path != "/":
+                self.change_bluetooth(path, fields)
+                return
             try:
                 selected = set(fields.get("show", []))
                 available = folders(player.root)
@@ -273,10 +320,40 @@ def handler_for(player, token):
             except OSError:
                 self.send_error(503, "Unable to save the selection.")
                 return
+            self.redirect("/?saved=1")
+
+        def redirect(self, location):
             self.send_response(303)
-            self.send_header("Location", "/?saved=1")
+            self.send_header("Location", location)
             self.send_header("Content-Length", "0")
             self.end_headers()
+
+        def change_bluetooth(self, path, fields):
+            if not player.bluetooth_lock.acquire(blocking=False):
+                self.render("A Bluetooth operation is already running. Refresh in a moment.", 409)
+                return
+            try:
+                if path == "/bluetooth/scan":
+                    player.devices = scan_devices()
+                    if not player.devices:
+                        self.render("No devices found. Put the earbuds in pairing mode and scan again.")
+                        return
+                    self.redirect("/?bluetooth=scanned")
+                    return
+                address = fields.get("device", [""])[0]
+                if address not in player.devices:
+                    self.render("Scan and select your earbuds first.", 400)
+                    return
+                pair_device(address)
+                player.state.save(earbuds_mac=address, earbuds_name=player.devices[address])
+                self.redirect("/?bluetooth=paired")
+            except RuntimeError as error:
+                self.render(str(error), 503)
+            except (OSError, subprocess.SubprocessError):
+                logging.exception("Bluetooth setup failed")
+                self.render("The Pi could not complete Bluetooth setup. Try again or check the player log.", 503)
+            finally:
+                player.bluetooth_lock.release()
 
         def setup(self):
             self.request.settimeout(15)
