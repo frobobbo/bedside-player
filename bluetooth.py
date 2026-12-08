@@ -1,8 +1,12 @@
 import re
 import subprocess
+import time
 
 
-DEVICE_LINE = re.compile(r"Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2}) (.+)", re.IGNORECASE)
+MAC = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", re.IGNORECASE)
+BLUEZ = "org.bluez"
+ADAPTER = f"{BLUEZ}.Adapter1"
+DEVICE = f"{BLUEZ}.Device1"
 
 
 def bluetoothctl(*command, timeout=5, check=True):
@@ -14,16 +18,40 @@ def bluetoothctl(*command, timeout=5, check=True):
 
 
 def scan_devices():
-    bluetoothctl("power", "on")
-    # Discovery ends when this bluetoothctl client disconnects. The
-    # timed scan can exit nonzero after successfully discovering devices.
-    bluetoothctl("scan", "on", timeout=8, check=False)
-    devices = {}
-    for line in bluetoothctl("devices").splitlines():
-        match = DEVICE_LINE.fullmatch(line.strip())
-        if match:
-            address, name = match.groups()
-            devices[address.upper()] = name
+    try:
+        import dbus
+    except ImportError as error:
+        raise RuntimeError("Install python3-dbus on the Pi, then scan again.") from error
+
+    # Keep the discovery client connected while collecting results.
+    bus = None
+    try:
+        bus = dbus.SystemBus(private=True)
+        manager = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.freedesktop.DBus.ObjectManager")
+        objects = manager.GetManagedObjects(timeout=5)
+        adapter_path = next((path for path, interfaces in sorted(objects.items())
+                             if ADAPTER in interfaces), None)
+        if adapter_path is None:
+            raise RuntimeError("No Bluetooth adapter found on the Pi. Check the Bluetooth service and rfkill.")
+        proxy = bus.get_object(BLUEZ, adapter_path)
+        if not objects[adapter_path][ADAPTER].get("Powered"):
+            dbus.Interface(proxy, "org.freedesktop.DBus.Properties").Set(
+                ADAPTER, "Powered", dbus.Boolean(True), timeout=5)
+        adapter = dbus.Interface(proxy, ADAPTER)
+        adapter.SetDiscoveryFilter({"Transport": "auto"}, timeout=5)
+        adapter.StartDiscovery(timeout=5)
+        time.sleep(15)
+        devices = {}
+        for interfaces in manager.GetManagedObjects(timeout=5).values():
+            device = interfaces.get(DEVICE, {})
+            address = str(device.get("Address", "")).upper()
+            if device.get("Adapter") == adapter_path and MAC.fullmatch(address):
+                devices[address] = str(device.get("Alias") or device.get("Name") or address)
+    except dbus.DBusException as error:
+        raise RuntimeError(f"Bluetooth scan failed: {error.get_dbus_message()}") from error
+    finally:
+        if bus is not None:
+            bus.close()
     return dict(sorted(devices.items(), key=lambda entry: (entry[1].casefold(), entry[0])))
 
 

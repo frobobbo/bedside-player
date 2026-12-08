@@ -20,7 +20,7 @@ app_dir="$HOME/.local/share/bedside-player"
 config_dir="$HOME/.config/bedside-player"
 mkdir -p "$app_dir" "$config_dir" "$HOME/.config/systemd/user"
 sudo apt-get update
-sudo apt-get install -y bluez mpv nfs-common pipewire-audio pulseaudio-utils python3-gpiozero python3-lgpio
+sudo apt-get install -y bluez mpv nfs-common pipewire-audio pulseaudio-utils python3-dbus python3-gpiozero python3-lgpio
 sudo systemctl enable --now bluetooth.service
 sudo loginctl enable-linger "$(id -un)"
 if ! id -nG | tr ' ' '\n' | grep -qx gpio; then
