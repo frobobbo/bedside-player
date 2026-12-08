@@ -86,6 +86,10 @@ class Player:
         self.bluetooth_lock = threading.Lock()
         self.devices = {}
 
+    @property
+    def active(self):
+        return self.pending or self.process is not None
+
     def bluetooth_sink(self):
         result = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True,
                                 text=True, timeout=2, check=True)
@@ -191,11 +195,10 @@ class Player:
                 self.stop()
                 return
             try:
-                if event == "toggle":
-                    if self.pending or self.process is not None:
-                        self.stop()
-                    else:
-                        self.start()
+                if event == "stop" or (event == "toggle" and self.active):
+                    self.stop()
+                elif event in {"play", "toggle"} and not self.active:
+                    self.start()
                 self.tick()
             except (OSError, subprocess.SubprocessError) as error:
                 logging.exception("Playback operation failed")
@@ -218,18 +221,38 @@ button{background:#c6a8ff;color:#221737;border:0;border-radius:8px;font:inherit;
 font-weight:700;padding:.75rem 1.1rem;cursor:pointer}
 a{color:#d9c9fb;margin-left:1rem}
 </style>
-<main><h1>Bedside Player</h1><p class="status">{status}</p>{notice}
-{bluetooth}{form}</main></html>"""
+<main><h1>Bedside Player</h1><p class="status" id="playback-status" role="status">{status}</p>
+{playback}{notice}{bluetooth}{form}</main>
+<script>
+const statusLine = document.getElementById("playback-status");
+const playback = document.getElementById("playback-button");
+async function refreshPlayback() {
+    try {
+        const response = await fetch("/playback", {cache: "no-store"});
+        if (response.ok) {
+            const state = await response.json();
+            if (statusLine.textContent !== state.status) statusLine.textContent = state.status;
+            playback.value = state.active ? "stop" : "play";
+            playback.textContent = state.active ? "Stop" : "Play";
+        }
+    } catch {
+        // Keep the form usable if the Pi is briefly unreachable.
+    } finally {
+        setTimeout(refreshPlayback, 1500);
+    }
+}
+refreshPlayback();
+</script></html>"""
 
 
 def handler_for(player, token):
     token_input = f'<input type="hidden" name="token" value="{token}">'
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, status, page):
+        def reply(self, status, page, content_type="text/html; charset=utf-8"):
             body = page.encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
@@ -237,7 +260,12 @@ def handler_for(player, token):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path.split("?")[0] != "/":
+            path = self.path.split("?")[0]
+            if path == "/playback":
+                self.reply(200, json.dumps({"active": player.active, "status": player.status}),
+                           "application/json")
+                return
+            if path != "/":
                 self.send_error(404)
                 return
             messages = {
@@ -249,6 +277,12 @@ def handler_for(player, token):
 
         def render(self, message="", status=200):
             notice = f'<p role="status">{escape(message)}</p>' if message else ""
+            action = "stop" if player.active else "play"
+            playback = (
+                f'<form method="post" action="/playback">{token_input}'
+                f'<button id="playback-button" name="action" value="{action}">{action.capitalize()}</button>'
+                '</form>'
+            )
             selection = player.state.snapshot()
             address = selection.get("earbuds_mac") or player.config.get("earbuds_mac")
             devices = player.devices
@@ -286,13 +320,13 @@ def handler_for(player, token):
             except OSError:
                 form = '<p>The media share is unavailable.</p><a href="/">Retry</a>'
                 status = 503 if status == 200 and not message else status
-            self.reply(status, PAGE.replace("{bluetooth}", bluetooth)
+            self.reply(status, PAGE.replace("{playback}", playback).replace("{bluetooth}", bluetooth)
                        .replace("{status}", escape(player.status))
                        .replace("{notice}", notice).replace("{form}", form))
 
         def do_POST(self):
             path = self.path.split("?")[0]
-            if path not in {"/", "/bluetooth/scan", "/bluetooth/pair"}:
+            if path not in {"/", "/playback", "/bluetooth/scan", "/bluetooth/pair"}:
                 self.send_error(404)
                 return
             try:
@@ -306,6 +340,14 @@ def handler_for(player, token):
             supplied = fields.get("token", [""])[0]
             if not hmac.compare_digest(supplied.encode(), token.encode()):
                 self.send_error(403)
+                return
+            if path == "/playback":
+                action = fields.get("action", [""])[0]
+                if action not in {"play", "stop"}:
+                    self.send_error(400, "Choose Play or Stop.")
+                    return
+                player.events.put(action)
+                self.redirect("/")
                 return
             if path != "/":
                 self.change_bluetooth(path, fields)

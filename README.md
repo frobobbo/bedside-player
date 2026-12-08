@@ -55,7 +55,8 @@ Use a 2.4 GHz Wi-Fi network for the Zero 2 W.
    to finish, select your earbuds by name, and click **Pair and use earbuds**.
    The player saves the selection and uses it the next time playback starts.
 5. Check the show folders and choose **Save rotation**. Take the earbuds
-   out of the case and press the arcade button.
+   out of the case and press the arcade button or click **Play** on the page.
+   Click **Stop** to stop playback or cancel a pending earbud connection.
 
    To confirm the player started after a reboot, run
    `systemctl --user status bedside-player` from your Pi user's SSH session.
