@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 2 || ! $1 =~ ^[A-Za-z0-9._-]+:/[A-Za-z0-9_./-]*$ || ! $2 =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; then
+    echo "Usage: bash install.sh NAS_HOST:/export/path AA:BB:CC:DD:EE:FF" >&2
+    exit 2
+fi
+if [[ $EUID == 0 || -z ${XDG_RUNTIME_DIR:-} ]]; then
+    echo "Run from an SSH or console login as your regular Pi user. The installer uses sudo when needed." >&2
+    exit 2
+fi
+
+source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+app_dir="$HOME/.local/share/bedside-player"
+config_dir="$HOME/.config/bedside-player"
+mkdir -p "$app_dir" "$config_dir" "$HOME/.config/systemd/user"
+sudo apt-get update
+sudo apt-get install -y bluez mpv nfs-common pipewire-audio pulseaudio-utils python3-gpiozero python3-lgpio
+sudo systemctl enable --now bluetooth.service
+sudo loginctl enable-linger "$(id -un)"
+if ! id -nG | tr ' ' '\n' | grep -qx gpio; then
+    sudo usermod -aG gpio "$(id -un)"
+    echo "GPIO access added. Reboot after installation so the service picks up the new group."
+fi
+
+wireplumber_version="$(dpkg-query -W -f='${Version}' wireplumber)"
+if dpkg --compare-versions "$wireplumber_version" ge 0.5; then
+    mkdir -p "$HOME/.config/wireplumber/wireplumber.conf.d"
+    cat > "$HOME/.config/wireplumber/wireplumber.conf.d/90-bedside-bluetooth.conf" <<'EOF'
+wireplumber.profiles = {
+  main = {
+    monitor.bluez.seat-monitoring = disabled
+  }
+}
+wireplumber.settings = {
+  linking.allow-moving-streams = false
+  linking.follow-default-target = false
+}
+EOF
+else
+    mkdir -p "$HOME/.config/wireplumber/bluetooth.lua.d" "$HOME/.config/wireplumber/policy.lua.d"
+    cat > "$HOME/.config/wireplumber/bluetooth.lua.d/90-bedside-bluetooth.lua" <<'EOF'
+bluez_monitor.properties["with-logind"] = false
+EOF
+    cat > "$HOME/.config/wireplumber/policy.lua.d/90-bedside-routing.lua" <<'EOF'
+default_policy.policy["move"] = false
+default_policy.policy["follow"] = false
+EOF
+fi
+
+sudo mkdir -p /mnt/bedside
+sudo tee /etc/systemd/system/mnt-bedside.mount >/dev/null <<EOF
+[Unit]
+Description=Bedside Player NFS share
+
+[Mount]
+What=$1
+Where=/mnt/bedside
+Type=nfs
+Options=ro,nosuid,nodev,noexec,_netdev,soft,timeo=30,retrans=2
+TimeoutSec=12
+EOF
+sudo tee /etc/systemd/system/mnt-bedside.automount >/dev/null <<'EOF'
+[Unit]
+Description=Mount the Bedside Player share on demand
+
+[Automount]
+Where=/mnt/bedside
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now mnt-bedside.automount
+
+install -m 644 "$source_dir/player.py" "$app_dir/player.py"
+if [[ ! -e "$config_dir/config.json" ]]; then
+    cat > "$config_dir/config.json" <<EOF
+{
+  "media_root": "/mnt/bedside",
+  "earbuds_mac": "${2^^}",
+  "gpio": 17,
+  "bind": "0.0.0.0",
+  "port": 8080,
+  "sleep_minutes": 45,
+  "volume": 35
+}
+EOF
+else
+    echo "Existing config kept at $config_dir/config.json. Update the earbud MAC there if it changed."
+fi
+install -m 644 "$source_dir/bedside-player.service" "$HOME/.config/systemd/user/bedside-player.service"
+systemctl --user daemon-reload
+systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
+systemctl --user restart wireplumber.service
+systemctl --user enable bedside-player.service
+if id -nG | tr ' ' '\n' | grep -qx gpio; then
+    systemctl --user restart bedside-player.service
+fi
+echo "Pair and trust the earbuds with bluetoothctl, then open http://$(hostname):8080 or use the Pi's IP address."

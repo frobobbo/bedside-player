@@ -1,0 +1,15 @@
+[Unit]
+Description=Bedside TV audio player
+Wants=pipewire-pulse.socket wireplumber.service
+After=pipewire-pulse.socket wireplumber.service
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/bedside-player/player.py %h/.config/bedside-player/config.json
+Environment=GPIOZERO_PIN_FACTORY=lgpio
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target
