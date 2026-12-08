@@ -89,7 +89,7 @@ if [[ ! -e "$config_dir/config.json" ]]; then
   "bind": "0.0.0.0",
   "port": 8080,
   "sleep_minutes": 45,
-  "volume": 35
+  "volume": 85
 }
 EOF
 else
