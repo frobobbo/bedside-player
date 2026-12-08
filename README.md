@@ -38,45 +38,34 @@ Use a 2.4 GHz Wi-Fi network for the Zero 2 W.
    sudo systemctl enable --now bluetooth
    ```
 
-3. Put the earbuds in pairing mode, then run:
-
-   ```text
-   bluetoothctl
-   power on
-   scan on
-   ```
-
-   When the earbuds appear, copy their Bluetooth address.
-4. Exit the Bluetooth prompt with `quit` and run the installer. Replace
-   both example values with your actual NFS export and Bluetooth address:
+3. Run the installer with your actual NFS export:
 
    ```bash
-   bash install.sh 192.168.15.20:/export/TV AA:BB:CC:DD:EE:FF
+   bash install.sh 192.168.15.20:/export/TV
    ```
 
    Use the NFS export path as the Pi sees it. The installer configures a
    read-only automount and enables the player at boot through systemd user
-   lingering. Port 8080 is available on the local network without login.
-   Keep it on a trusted LAN and leave it off internet port forwards.
-5. Put the earbuds back in pairing mode and run the following in
-   `bluetoothctl`. Wait for the earbuds to appear after `scan on`, then
-   substitute their address:
-
-   ```text
-   power on
-   scan on
-   pair AA:BB:CC:DD:EE:FF
-   trust AA:BB:CC:DD:EE:FF
-   connect AA:BB:CC:DD:EE:FF
-   quit
-   ```
-
-6. Reboot if the installer added the GPIO group. Visit
-   `http://<pi-ip>:8080`, check the show folders, and choose **Save rotation**.
-   Take the earbuds out of the case and press the button.
+   lingering. The web interface lets anyone who can reach port 8080
+   select shows and pair a nearby device, so keep it on a trusted LAN
+   and leave it off internet port forwards.
+4. Reboot if the installer added the GPIO group. Visit
+   `http://<pi-ip>:8080` and put the earbuds in pairing mode. Under
+   **Bluetooth earbuds**, click **Scan for earbuds**, wait for the scan
+   to finish, select your earbuds by name, and click **Pair and use earbuds**.
+   The player saves the selection and uses it the next time playback starts.
+5. Check the show folders and choose **Save rotation**. Take the earbuds
+   out of the case and press the arcade button.
 
    To confirm the player started after a reboot, run
    `systemctl --user status bedside-player` from your Pi user's SSH session.
+
+### Upgrade an existing installation
+
+Copy or pull the updated project files to the Pi and rerun the installer
+with the same NFS export. It keeps existing settings and show selections.
+If you previously configured an earbuds address manually, it remains the
+default until you choose earbuds in the web interface.
 
 ## How the rotation works
 
@@ -95,7 +84,7 @@ and stops if their audio sink disappears. If the earbuds reconnect to a phone
 first, disconnect them there or dedicate the pair to the player.
 
 Edit `~/.config/bedside-player/config.json` to change the port, volume
-(percent), GPIO, earbuds or sleep timer. Set `sleep_minutes` to `0` for
+(percent), GPIO or sleep timer. Set `sleep_minutes` to `0` for
 continuous playback. Apply changes with
 `systemctl --user restart bedside-player`.
 
