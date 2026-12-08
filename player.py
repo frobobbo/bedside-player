@@ -71,6 +71,7 @@ class Player:
         self.config = config
         self.state = state
         self.ipc = ipc
+        self.mpv_config = state.path.parent / "mpv"
         self.root = Path(config["media_root"])
         self.events = queue.Queue()
         self.status = "Stopped"
@@ -141,12 +142,15 @@ class Player:
 
     def play_episode(self):
         episode = self.rotation[self.index]
+        self.mpv_config.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state.save(episode=str(episode))
         self.ipc.unlink(missing_ok=True)
         self.process = subprocess.Popen([
-            "mpv", "--no-config", "--no-video", "--no-terminal", "--ytdl=no",
+            "mpv", f"--config-dir={self.mpv_config}", "--no-video", "--no-terminal", "--ytdl=no",
             "--audio-display=no", "--ao=pulse", f"--audio-device=pulse/{self.sink}",
             f"--input-ipc-server={self.ipc}", "--save-position-on-quit",
+            f"--watch-later-directory={self.mpv_config / 'watch_later'}",
+            "--watch-later-options=start",
             "--resume-playback-check-mtime=yes",
             f"--volume={self.config.get('volume', 35)}", "--", str(self.root / episode),
         ], stdin=subprocess.DEVNULL)
