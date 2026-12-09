@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for Bedside Player updates
+ConditionPathExists=%h/.local/share/bedside-player/checkout
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/bedside-player/check-update.py
+TimeoutStartSec=90

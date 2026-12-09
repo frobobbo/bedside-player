@@ -1,0 +1,10 @@
+[Unit]
+Description=Check daily for Bedside Player updates
+
+[Timer]
+OnActiveSec=2min
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

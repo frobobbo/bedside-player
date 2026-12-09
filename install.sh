@@ -7,14 +7,21 @@ config_dir="$HOME/.config/bedside-player"
 
 install_app() {
     mkdir -p "$app_dir" "$HOME/.config/systemd/user"
-    install -m 644 "$source_dir/player.py" "$source_dir/bluetooth.py" "$app_dir/"
-    install -m 644 "$source_dir/bedside-player.service" "$HOME/.config/systemd/user/bedside-player.service"
+    install -m 644 "$source_dir/player.py" "$source_dir/bluetooth.py" \
+        "$source_dir/VERSION" "$source_dir/check-update.py" "$app_dir/"
+    install -m 644 "$source_dir/bedside-player.service" \
+        "$source_dir/bedside-player-update-check.service" "$source_dir/bedside-player-update-check.timer" \
+        "$HOME/.config/systemd/user/"
     if [[ -f "$source_dir/update.sh" && "$(git -C "$source_dir" rev-parse --show-toplevel 2>/dev/null)" == "$source_dir" ]]; then
+        git -C "$source_dir" rev-parse HEAD > "$app_dir/REVISION"
         printf '%s\n' "$source_dir" > "$app_dir/checkout"
     else
         rm -f -- "$app_dir/checkout"
     fi
+    rm -f -- "$HOME/.local/state/bedside-player/update-check.status"
     systemctl --user daemon-reload
+    systemctl --user enable bedside-player-update-check.timer
+    systemctl --user restart bedside-player-update-check.timer
 }
 
 if [[ ${1:-} == --app-only && $# == 1 ]]; then

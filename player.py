@@ -71,8 +71,11 @@ class Player:
         self.config = config
         self.state = state
         self.ipc = ipc
-        self.update_checkout = Path(__file__).resolve().with_name("checkout")
+        app_dir = Path(__file__).resolve().parent
+        self.version = (app_dir / "VERSION").read_text(encoding="utf-8").strip()
+        self.update_checkout = app_dir / "checkout"
         self.update_status = ipc.with_name("bedside-player-update.status")
+        self.update_check_status = state.path.with_name("update-check.status")
         self.mpv_config = state.path.parent / "mpv"
         self.root = Path(config["media_root"])
         self.events = queue.Queue()
@@ -254,6 +257,7 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 body{background:#171824;color:#f4f0ff;font:16px system-ui;margin:0}
 main{max-width:36rem;margin:4rem auto;padding:0 1.25rem}
 h1{font-size:2.3rem;letter-spacing:-.04em;margin-bottom:.5rem}
+.version{color:#c4bacf;font-size:.875rem;margin:.35rem 0}
 .status{color:#d9c9fb;overflow-wrap:anywhere}
 fieldset{border:1px solid #484357;border-radius:12px;padding:1rem;margin:1.5rem 0}
 label{display:flex;align-items:center;gap:.75rem;padding:.65rem 0;cursor:pointer}
@@ -268,7 +272,7 @@ button{background:#c6a8ff;color:#221737;border:0;border-radius:8px;font:inherit;
 font-weight:700;padding:.75rem 1.1rem;cursor:pointer}
 a{color:#d9c9fb;margin-left:1rem}
 </style>
-<main><h1>Bedside Player</h1>{navigation}{notice}{content}</main>
+<main><h1>Bedside Player</h1><p class="version">Version {version}</p>{navigation}{notice}{content}</main>
 <script>
 const statusLine = document.getElementById("playback-status");
 const playback = document.getElementById("playback-button");
@@ -334,8 +338,9 @@ def handler_for(player, token):
                 content, status = self.shows_page(status)
             else:
                 content = self.settings_page()
-            parts = {"navigation": navigation, "notice": notice, "content": content}
-            self.reply(status, re.sub(r"\{(navigation|notice|content)\}",
+            parts = {"version": escape(player.version), "navigation": navigation,
+                     "notice": notice, "content": content}
+            self.reply(status, re.sub(r"\{(version|navigation|notice|content)\}",
                                       lambda match: parts[match[1]], PAGE))
 
         def settings_page(self):
@@ -383,16 +388,20 @@ def handler_for(player, token):
                 )
             update = ""
             if player.update_checkout.is_file():
-                message = ""
+                update_messages = []
                 try:
-                    message = player.update_status.read_text(encoding="utf-8").strip()
+                    update_messages.append(player.update_status.read_text(encoding="utf-8").strip())
                 except OSError:
                     pass
+                try:
+                    update_messages.append(player.update_check_status.read_text(encoding="utf-8").strip())
+                except OSError:
+                    update_messages.append("The daily update check has not run yet.")
                 update = (
                     f'<form method="post" action="/update">{token_input}'
                     '<fieldset><legend>Software update</legend>'
                     '<p>Install the latest app code from Git. The player will restart.</p>'
-                    + (f'<p role="status">{escape(message)}</p>' if message else "")
+                    + "".join(f'<p role="status">{escape(message)}</p>' for message in update_messages if message)
                     + '<button>Update Bedside Player</button></fieldset></form>'
                 )
             return playback + settings + bluetooth + "</fieldset>" + update

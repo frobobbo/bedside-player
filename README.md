@@ -128,6 +128,23 @@ The web update restarts playback. Refresh Settings to see the result.
 If it fails, run `journalctl --user -u bedside-player-update.service -n 40 --no-pager`
 on the Pi. Anyone who can access this LAN web interface can start an update.
 
+### Version and daily update checks
+
+The installed version appears below the Bedside Player title. On a Git-based
+installation, a user systemd timer checks the configured upstream each day
+and shortly after installation. **Settings → Software update** shows the result
+and the last check time. Checks fetch Git metadata without installing updates.
+If a commit is available with the same version number, the page shows its
+short Git revision instead. Increment `VERSION` when publishing a new release.
+
+To check immediately or inspect the schedule on the Pi:
+
+```bash
+systemctl --user start bedside-player-update-check.service
+systemctl --user list-timers bedside-player-update-check.timer
+journalctl --user -u bedside-player-update-check.service -n 40 --no-pager
+```
+
 ## Optional Bluetooth connection LED
 
 Wire a plain LED and resistor as shown in the [wiring diagram](#wiring-diagram).
