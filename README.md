@@ -15,6 +15,43 @@ Use a 2.4 GHz Wi-Fi network for the Zero 2 W.
 [Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/) ·
 [Raspberry Pi Imager setup](https://www.raspberrypi.com/documentation/computers/imager.html)
 
+## Wiring diagram
+
+Shut down the Pi and unplug it before connecting the switch or LED.
+Use the physical pin numbers on the 40-pin header when wiring. In the
+software settings, GPIO numbers use BCM numbering.
+
+```mermaid
+flowchart TB
+    Supply["5 V Micro-USB supply"] -->|PWR IN| Pi["Raspberry Pi Zero 2 W"]
+    Pi ---|Pin 11 · BCM 17| Switch["Arcade switch · NO to COM"]
+    Switch --- ButtonGround["Pi pin 6 · Ground"]
+    Pi -->|Pin 13 · BCM 27| Resistor["470 Ω resistor"]
+    Resistor --> LED["Status LED · anode to cathode"]
+    LED --- LEDGround["Pi pin 14 · Ground"]
+    Pi -.->|Bluetooth audio| Earbuds["Sleep A20 earbuds"]
+    Pi -.->|Wi-Fi · NFS| NAS["NAS with TV files"]
+    Phone["Phone or PC browser"] -.->|Local network · port 8080| Pi
+    Charger["USB charger"] -->|USB-C| Case["Sleep A20 charging case"]
+```
+
+| Circuit | Pi connection | Other end |
+|---|---|---|
+| Arcade button signal | Physical pin **11** (BCM **17**) | Switch **NO** |
+| Arcade button return | Physical pin **6** (GND) | Switch **COM** |
+| Status LED signal | Physical pin **13** (BCM **27**) | **470 Ω resistor** in series with the LED **anode** (long leg) |
+| Status LED return | Physical pin **14** (GND) | LED **cathode** (short leg) |
+| Pi power | Micro-USB port marked **PWR IN** | 5 V Micro-USB power supply |
+
+The arcade switch uses the Pi's internal pull-up, so it only needs the
+two wires above. Leave **NC** and any separate lamp terminals disconnected.
+If your Pi has an unpopulated GPIO header, install a compatible 40-pin
+header before attaching wires. The Sleep A20 charging case uses its own
+USB-C cable and has no electrical connection to the Pi.
+
+[Raspberry Pi GPIO pinout](https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-006553-WP-2-A%20history%20of%20GPIO%20usage%20on%20Raspberry%20Pi%20devices%2C%20and%20current%20best%20practices.pdf#page=6) ·
+[Raspberry Pi Zero 2 W specification](https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/)
+
 ## Setup
 
 1. With the Pi powered off, wire the arcade switch's **COM** to ground
@@ -90,6 +127,16 @@ updates that also need system packages or system-level configuration.
 The web update restarts playback. Refresh Settings to see the result.
 If it fails, run `journalctl --user -u bedside-player-update.service -n 40 --no-pager`
 on the Pi. Anyone who can access this LAN web interface can start an update.
+
+## Optional Bluetooth connection LED
+
+Wire a plain LED and resistor as shown in the [wiring diagram](#wiring-diagram).
+Add `"connection_led_gpio": 27` to `~/.config/bedside-player/config.json`
+and run `systemctl --user restart bedside-player`. Use `null` to disable
+the LED. GPIO 17 remains the arcade-button input.
+
+The LED lights when the selected earbuds have a Bluetooth audio output on
+the Pi, even with playback stopped. It turns off when that output disappears.
 
 ## How the rotation works
 

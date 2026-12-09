@@ -86,6 +86,8 @@ class Player:
         self.index = 0
         self.sink = None
         self.earbuds_mac = None
+        self.connection_led = None
+        self.next_led_check = 0
         self.bluetooth_lock = threading.Lock()
         self.devices = {}
 
@@ -102,16 +104,36 @@ class Player:
             client.connect(str(self.ipc))
             client.sendall((json.dumps({"command": command}) + "\n").encode("utf-8"))
 
-    def bluetooth_sink(self):
+    def bluetooth_sink(self, address=None):
+        address = address or self.earbuds_mac
+        if not address:
+            return None
         result = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True,
                                 text=True, timeout=2, check=True)
-        device = self.earbuds_mac.upper().replace(":", "_")
+        device = address.upper().replace(":", "_")
         for line in result.stdout.splitlines():
             fields = line.split()
             if len(fields) > 1 and fields[1].split(".")[1:2] == [device]:
                 if fields[1].startswith(("bluez_output.", "bluez_sink.")):
                     return fields[1]
         return None
+
+    def check_playback_sink(self):
+        sink = self.bluetooth_sink()
+        if self.connection_led is not None:
+            self.connection_led.value = bool(sink)
+        return sink
+
+    def refresh_idle_led(self, now):
+        if self.connection_led is None or self.pending or now < self.next_led_check:
+            return
+        self.next_led_check = now + 2
+        address = self.state.snapshot().get("earbuds_mac") or self.config.get("earbuds_mac")
+        try:
+            ready = bool(address and self.bluetooth_sink(address))
+        except (OSError, subprocess.SubprocessError):
+            ready = False
+        self.connection_led.value = ready
 
     def stop(self, message="Stopped"):
         self.pending = False
@@ -167,7 +189,7 @@ class Player:
     def tick(self):
         now = time.monotonic()
         if self.pending and now >= self.next_check:
-            self.sink = self.bluetooth_sink()
+            self.sink = self.check_playback_sink()
             if self.sink:
                 self.pending = False
                 minutes = self.playback_setting("sleep_minutes", 45)
@@ -181,13 +203,14 @@ class Player:
                                stderr=subprocess.DEVNULL, timeout=5, check=False)
             self.next_check = time.monotonic() + 1
         if self.process is None:
+            self.refresh_idle_led(now)
             return
         if self.deadline is not None and now >= self.deadline:
             self.stop("Stopped · sleep timer")
             return
         if now >= self.next_check:
             self.next_check = now + 1
-            if self.bluetooth_sink() != self.sink:
+            if self.check_playback_sink() != self.sink:
                 self.stop("Stopped · earbuds disconnected")
                 return
         code = self.process.poll()
@@ -219,6 +242,8 @@ class Player:
                 self.tick()
             except (OSError, subprocess.SubprocessError) as error:
                 logging.exception("Playback operation failed")
+                if self.connection_led is not None:
+                    self.connection_led.off()
                 self.stop(f"Playback unavailable · {error}")
 
 
@@ -513,6 +538,11 @@ def main():
     parser.add_argument("--no-gpio", action="store_true", help="Start only the web interface for testing")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    button_pin = config.get("gpio", 17)
+    led_pin = config.get("connection_led_gpio")
+    if not args.no_gpio and led_pin is not None:
+        if type(led_pin) is not int or not 2 <= led_pin <= 27 or led_pin == button_pin:
+            parser.error("connection_led_gpio must be a free BCM GPIO from 2 to 27, or null")
     state_dir = Path.home() / ".local/state/bedside-player"
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     run_dir = Path(os.environ.get("XDG_RUNTIME_DIR", state_dir))
@@ -521,15 +551,20 @@ def main():
                              handler_for(player, os.urandom(24).hex())) as server:
         button = None
         if not args.no_gpio:
-            from gpiozero import Button
-            button = Button(config.get("gpio", 17), pull_up=True, bounce_time=0.12)
+            from gpiozero import Button, LED
+            button = Button(button_pin, pull_up=True, bounce_time=0.12)
             button.when_pressed = lambda: player.events.put("toggle")
+            if led_pin is not None:
+                player.connection_led = LED(led_pin, initial_value=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         signal.signal(signal.SIGTERM, lambda *_: player.events.put("shutdown"))
         signal.signal(signal.SIGINT, lambda *_: player.events.put("shutdown"))
         try:
             player.run()
         finally:
+            if player.connection_led is not None:
+                player.connection_led.off()
+                player.connection_led.close()
             if button is not None:
                 button.close()
             server.shutdown()
