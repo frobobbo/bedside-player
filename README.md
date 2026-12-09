@@ -64,10 +64,23 @@ Use a 2.4 GHz Wi-Fi network for the Zero 2 W.
 
 ### Upgrade an existing installation
 
-Copy or pull the updated project files to the Pi and rerun the installer
-with the same NFS export. It keeps existing settings and show selections.
-If you previously configured an earbuds address manually, it remains the
-default until you choose earbuds in the web interface.
+Run the updater on the Pi as the same user who installed Bedside Player.
+If your checkout predates the updater, pull once to get it.
+
+```bash
+cd ~/bedside-player
+git pull --ff-only   # First time only, if update.sh is missing
+bash update.sh
+```
+
+The script reads the NFS export from the existing systemd mount, pulls the
+tracked Git branch with a fast-forward only, runs the updated installer,
+and checks that the user service is active. It stops on tracked local
+changes, a missing upstream, or an unrecognized mount. The installer
+restarts playback services, so finish listening before running it. Your
+settings, show rotation, saved bookmarks, and Bluetooth pairings are kept.
+If you installed from copied files, use a Git clone or rerun the installer
+from the updated files with the same NFS export.
 
 ## How the rotation works
 
@@ -103,7 +116,115 @@ and apply those changes with `systemctl --user restart bedside-player`.
 | NFS mount log | `sudo journalctl -u mnt-bedside.mount -b` |
 
 If the share mounts but folders are missing or inaccessible, check export
-permissions and the Pi user's read and directory traversal access. If Bluetooth
-connects without an audio sink, check that the earbuds are in Bluetooth audio
-mode and that PipeWire and WirePlumber are running under the same Pi user as
-the player. The setup is intended for a dedicated headless Pi.
+permissions and the Pi user's read and directory traversal access.
+
+### Bluetooth scan fails or finds no devices
+
+Put the earbuds in pairing mode before starting a scan. Disconnect them from
+your phone if it reconnects first. In **Settings → Bluetooth earbuds**, allow
+about 15 seconds for the web scan. If it fails, check the adapter on the Pi:
+
+```bash
+rfkill list bluetooth
+bluetoothctl show
+```
+
+If you see `Soft blocked: yes` or `PowerState: off-blocked`, unblock Bluetooth
+and turn it on. A hard block must be cleared at the hardware or platform level.
+
+```bash
+sudo rfkill unblock bluetooth
+bluetoothctl power on
+rfkill list bluetooth
+bluetoothctl show | grep -E 'Powered:|PowerState:'
+```
+
+Once the adapter shows `Powered: yes`, rescan. If the adapter is missing,
+check that the Bluetooth service is running. These commands also help
+diagnose `org.bluez.Error.NotReady` and generic scan errors:
+
+```bash
+systemctl status bluetooth --no-pager
+sudo journalctl -u bluetooth -b -n 40 --no-pager
+bluetoothctl --timeout 20 scan bredr
+bluetoothctl devices
+```
+
+If the Classic scan finds the earbuds but the web scan doesn't, verify that
+you've installed the latest code and inspect the player log. If the page
+reports that `python3-dbus` is missing, rerun the installer to add it.
+
+### Devices appear as MAC addresses or with an unexpected name
+
+BlueZ can only display the device name or local alias it has learned. While
+the earbuds are in pairing mode, use a Classic scan and inspect the relevant
+address. Substitute the actual MAC address for the example below.
+
+```bash
+bluetoothctl --timeout 25 scan bredr
+bluetoothctl info AA:BB:CC:DD:EE:FF
+```
+
+Look for `Name`, `Alias`, and the `Audio Sink` UUID. UUIDs can be missing
+until service discovery completes. If AirPods show a `- Find My` entry,
+look for the regular AirPods entry in the Classic scan. Enter AirPods pairing
+mode with the case open and the status light flashing white. The exact
+button or tap gesture depends on the model.
+
+To rename your AirPods across your Apple devices, connect them to your
+iPhone and open **Settings → Bluetooth → ⓘ → Name**. To change the name
+on the Pi only, set a BlueZ alias on the confirmed audio device, then rescan
+in the web app. Use the Pi's adapter path and a MAC with underscores.
+
+```bash
+sudo busctl set-property org.bluez /org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF \
+  org.bluez.Device1 Alias s "Bedside AirPods"
+```
+
+[Apple pairing instructions](https://support.apple.com/guide/airpods/pair-airpods-with-a-non-apple-device-dev499c9718b/web) ·
+[Apple renaming instructions](https://support.apple.com/guide/airpods/rename-your-airpods-deva392f031a/web)
+
+### Pairing fails with `AuthenticationFailed`
+
+Use the audio device address, put the earbuds back in pairing mode, and
+leave the interactive pairing agent running. Enter these commands in
+`bluetoothctl`. Replace the example address after the scan finds your earbuds.
+Wait for pairing to succeed before running `trust` and `connect`.
+
+```text
+agent NoInputNoOutput
+default-agent
+scan bredr
+info AA:BB:CC:DD:EE:FF
+pair AA:BB:CC:DD:EE:FF
+trust AA:BB:CC:DD:EE:FF
+connect AA:BB:CC:DD:EE:FF
+scan off
+quit
+```
+
+Rescan in Bedside Player and select that same address with **Pair and use
+earbuds**. If the Pi already has a stale pairing for your confirmed audio
+device, `bluetoothctl remove AA:BB:CC:DD:EE:FF` removes that Pi pairing
+so you can pair again. Try this after confirming the address.
+
+### Pairing succeeds but playback waits for earbuds
+
+Take the earbuds out of the case, check the selected address in **Settings**,
+and make sure they aren't connected to your phone. Run these checks as the
+Pi user who runs Bedside Player, without `sudo`:
+
+```bash
+bluetoothctl info AA:BB:CC:DD:EE:FF
+pactl list short sinks
+systemctl --user status pipewire pipewire-pulse wireplumber --no-pager
+journalctl --user -u bedside-player -b -n 50 --no-pager
+```
+
+Look for `Connected: yes` and a `bluez_output.*` or `bluez_sink.*` entry
+for that address. If Bluetooth connects without a sink, check that the
+earbuds support the Bluetooth audio profile and that PipeWire and
+WirePlumber are running under the same user as the player. A short delay
+while the earbuds connect is expected. If audio remains choppy after the
+first few seconds, test with the earbuds closer to the Pi and check the same
+logs for disconnects.
