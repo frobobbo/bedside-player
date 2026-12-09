@@ -101,6 +101,15 @@ class Player:
     def playback_setting(self, key, default):
         return self.state.snapshot().get(key, self.config.get(key, default))
 
+    def update_check(self):
+        try:
+            status = json.loads(self.update_check_status.read_text(encoding="utf-8"))
+            if isinstance(status, dict) and isinstance(status.get("message"), str):
+                return status.get("available") is True, status["message"]
+        except (OSError, ValueError):
+            pass
+        return False, "Waiting for a successful update check."
+
     def mpv_command(self, *command):
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(1)
@@ -270,6 +279,7 @@ nav a[aria-current=page]{background:#332947;color:#f4f0ff;font-weight:700}
 select{display:block;max-width:100%;margin:.75rem 0;padding:.4rem;font:inherit}
 button{background:#c6a8ff;color:#221737;border:0;border-radius:8px;font:inherit;
 font-weight:700;padding:.75rem 1.1rem;cursor:pointer}
+button:disabled{background:#423b50;color:#c4bacf;cursor:default}
 a{color:#d9c9fb;margin-left:1rem}
 </style>
 <main><h1>Bedside Player</h1><p class="version">Version {version}</p>{navigation}{notice}{content}</main>
@@ -393,16 +403,15 @@ def handler_for(player, token):
                     update_messages.append(player.update_status.read_text(encoding="utf-8").strip())
                 except OSError:
                     pass
-                try:
-                    update_messages.append(player.update_check_status.read_text(encoding="utf-8").strip())
-                except OSError:
-                    update_messages.append("The daily update check has not run yet.")
+                available, check_message = player.update_check()
+                update_messages.append(check_message)
+                disabled = "" if available else " disabled"
                 update = (
                     f'<form method="post" action="/update">{token_input}'
                     '<fieldset><legend>Software update</legend>'
                     '<p>Install the latest app code from Git. The player will restart.</p>'
                     + "".join(f'<p role="status">{escape(message)}</p>' for message in update_messages if message)
-                    + '<button>Update Bedside Player</button></fieldset></form>'
+                    + f'<button{disabled}>Update Bedside Player</button></fieldset></form>'
                 )
             return playback + settings + bluetooth + "</fieldset>" + update
 
@@ -486,6 +495,10 @@ def handler_for(player, token):
             self.redirect("/?settings=saved")
 
         def start_update(self):
+            available, _ = player.update_check()
+            if not available:
+                self.render("No update is currently available to install.", 409)
+                return
             try:
                 checkout = Path(player.update_checkout.read_text(encoding="utf-8").strip())
                 script = checkout / "update.sh"

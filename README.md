@@ -134,6 +134,7 @@ The installed version appears below the Bedside Player title. On a Git-based
 installation, a user systemd timer checks the configured upstream each day
 and shortly after installation. **Settings → Software update** shows the result
 and the last check time. Checks fetch Git metadata without installing updates.
+The Update button is enabled only after a successful check finds an update.
 If a commit is available with the same version number, the page shows its
 short Git revision instead. Increment `VERSION` when publishing a new release.
 

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from datetime import datetime
@@ -20,16 +21,16 @@ def check_update(app_dir):
     git("fetch", "--no-tags", "--", remote)
     upstream = git("rev-parse", "@{upstream}").stdout.strip()
     if upstream == installed:
-        return "You’re up to date."
+        return False, "You’re up to date."
     ancestry = git("merge-base", "--is-ancestor", installed, upstream, check=False)
     if ancestry.returncode == 1:
-        return "The installed revision differs from the upstream history. Check the Git checkout."
+        return False, "The installed revision differs from the upstream history. Check the Git checkout."
     ancestry.check_returncode()
     version = git("show", f"{upstream}:VERSION", check=False).stdout.strip()
     current = (app_dir / "VERSION").read_text(encoding="utf-8").strip()
     if version and version != current:
-        return f"Version {version} is available."
-    return f"A newer Git revision is available ({upstream[:8]})."
+        return True, f"Version {version} is available."
+    return True, f"A newer Git revision is available ({upstream[:8]})."
 
 
 def main():
@@ -47,14 +48,18 @@ def main():
             print("Update check skipped because an update is already running.")
             return
         try:
-            message = check_update(app_dir)
+            available, message = check_update(app_dir)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             detail = getattr(error, "stderr", "") or str(error)
             print(detail.strip(), flush=True)
+            available = False
             message = "Could not check for updates. See the update-check service log."
         checked = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
         temporary = status.with_suffix(".tmp")
-        temporary.write_text(f"{message} Last checked {checked}.\n", encoding="utf-8")
+        temporary.write_text(json.dumps({
+            "available": available,
+            "message": f"{message} Last checked {checked}.",
+        }), encoding="utf-8")
         temporary.replace(status)
 
 
