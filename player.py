@@ -91,6 +91,15 @@ class Player:
     def active(self):
         return self.pending or self.process is not None
 
+    def playback_setting(self, key, default):
+        return self.state.snapshot().get(key, self.config.get(key, default))
+
+    def mpv_command(self, *command):
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(1)
+            client.connect(str(self.ipc))
+            client.sendall((json.dumps({"command": command}) + "\n").encode("utf-8"))
+
     def bluetooth_sink(self):
         result = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True,
                                 text=True, timeout=2, check=True)
@@ -108,10 +117,7 @@ class Player:
         process, self.process = self.process, None
         if process and process.poll() is None:
             try:
-                with socket.socket(socket.AF_UNIX) as client:
-                    client.settimeout(1)
-                    client.connect(str(self.ipc))
-                    client.sendall(b'{"command":["quit-watch-later"]}\n')
+                self.mpv_command("quit-watch-later")
                 process.wait(timeout=2)
             except (OSError, subprocess.TimeoutExpired):
                 process.kill()
@@ -125,7 +131,7 @@ class Player:
             self.status = "Pair earbuds on this page before starting playback."
             return
         if not selected.get("folders"):
-            self.status = "Select at least one show folder on this page."
+            self.status = "Select at least one folder on the Shows tab."
             return
         self.status = "Reading show folders…"
         self.rotation = episodes(self.root, selected["folders"])
@@ -152,7 +158,7 @@ class Player:
             f"--watch-later-directory={self.mpv_config / 'watch_later'}",
             "--watch-later-options=start",
             "--resume-playback-check-mtime=yes",
-            f"--volume={self.config.get('volume', 35)}", "--", str(self.root / episode),
+            f"--volume={self.playback_setting('volume', 35)}", "--", str(self.root / episode),
         ], stdin=subprocess.DEVNULL)
         self.status = f"Playing · {episode}"
 
@@ -162,7 +168,7 @@ class Player:
             self.sink = self.bluetooth_sink()
             if self.sink:
                 self.pending = False
-                minutes = self.config.get("sleep_minutes", 45)
+                minutes = self.playback_setting("sleep_minutes", 45)
                 self.deadline = now + minutes * 60 if minutes else None
                 self.play_episode()
             elif now >= self.connect_until:
@@ -203,6 +209,11 @@ class Player:
                     self.stop()
                 elif event in {"play", "toggle"} and not self.active:
                     self.start()
+                elif event == "settings" and self.process is not None:
+                    try:
+                        self.mpv_command("set_property", "volume", self.playback_setting("volume", 35))
+                    except OSError:
+                        logging.warning("Could not apply volume to the current episode", exc_info=True)
                 self.tick()
             except (OSError, subprocess.SubprocessError) as error:
                 logging.exception("Playback operation failed")
@@ -219,14 +230,18 @@ h1{font-size:2.3rem;letter-spacing:-.04em;margin-bottom:.5rem}
 .status{color:#d9c9fb;overflow-wrap:anywhere}
 fieldset{border:1px solid #484357;border-radius:12px;padding:1rem;margin:1.5rem 0}
 label{display:flex;align-items:center;gap:.75rem;padding:.65rem 0;cursor:pointer}
-input{width:1.2rem;height:1.2rem;accent-color:#c6a8ff}
+input[type=checkbox]{width:1.2rem;height:1.2rem;accent-color:#c6a8ff}
+input[type=number]{font:inherit;width:6rem;padding:.35rem;border:1px solid #696177;
+border-radius:6px;background:#222333;color:inherit}
+nav{display:flex;gap:.5rem;margin:1.25rem 0;border-bottom:1px solid #484357}
+nav a{margin:0;padding:.65rem 1rem;border-radius:8px 8px 0 0;text-decoration:none}
+nav a[aria-current=page]{background:#332947;color:#f4f0ff;font-weight:700}
 select{display:block;max-width:100%;margin:.75rem 0;padding:.4rem;font:inherit}
 button{background:#c6a8ff;color:#221737;border:0;border-radius:8px;font:inherit;
 font-weight:700;padding:.75rem 1.1rem;cursor:pointer}
 a{color:#d9c9fb;margin-left:1rem}
 </style>
-<main><h1>Bedside Player</h1><p class="status" id="playback-status" role="status">{status}</p>
-{playback}{notice}{bluetooth}{form}</main>
+<main><h1>Bedside Player</h1>{navigation}{notice}{content}</main>
 <script>
 const statusLine = document.getElementById("playback-status");
 const playback = document.getElementById("playback-button");
@@ -245,7 +260,7 @@ async function refreshPlayback() {
         setTimeout(refreshPlayback, 1500);
     }
 }
-refreshPlayback();
+if (playback) refreshPlayback();
 </script></html>"""
 
 
@@ -269,23 +284,52 @@ def handler_for(player, token):
                 self.reply(200, json.dumps({"active": player.active, "status": player.status}),
                            "application/json")
                 return
-            if path != "/":
+            if path not in {"/", "/shows"}:
                 self.send_error(404)
                 return
             messages = {
-                "/?saved=1": "Selection saved.",
+                "/shows?saved=1": "Rotation saved. Changes apply the next time you start playback.",
+                "/?settings=saved": "Playback settings saved.",
                 "/?bluetooth=scanned": "Scan finished. Select your earbuds below.",
                 "/?bluetooth=paired": "Earbuds paired. The next playback start will use them.",
             }
-            self.render(messages.get(self.path, ""))
+            self.render(messages.get(self.path, ""), tab=path)
 
-        def render(self, message="", status=200):
+        def render(self, message="", status=200, tab="/"):
             notice = f'<p role="status">{escape(message)}</p>' if message else ""
+            current_page = ' aria-current="page"'
+            navigation = '<nav aria-label="Bedside Player sections">' + "".join(
+                f'<a href="{path}"{current_page if path == tab else ""}>{label}</a>'
+                for path, label in (("/", "Settings"), ("/shows", "Shows"))
+            ) + '</nav>'
+            if tab == "/shows":
+                content, status = self.shows_page(status)
+            else:
+                content = self.settings_page()
+            parts = {"navigation": navigation, "notice": notice, "content": content}
+            self.reply(status, re.sub(r"\{(navigation|notice|content)\}",
+                                      lambda match: parts[match[1]], PAGE))
+
+        def settings_page(self):
             action = "stop" if player.active else "play"
             playback = (
+                f'<p class="status" id="playback-status" role="status">{escape(player.status)}</p>'
                 f'<form method="post" action="/playback">{token_input}'
                 f'<button id="playback-button" name="action" value="{action}">{action.capitalize()}</button>'
                 '</form>'
+            )
+            volume = escape(str(player.playback_setting("volume", 35)))
+            sleep_minutes = escape(str(player.playback_setting("sleep_minutes", 45)))
+            settings = (
+                f'<form method="post" action="/settings">{token_input}'
+                '<fieldset><legend>Playback settings</legend>'
+                '<label>Volume (%)'
+                f'<input type="number" name="volume" min="0" max="100" value="{volume}" required></label>'
+                '<label>Sleep timer (minutes)'
+                f'<input type="number" name="sleep_minutes" min="0" max="1440" value="{sleep_minutes}" required></label>'
+                '<p>Volume changes apply during playback. Timer changes apply the next time you press Play. '
+                'Set the timer to 0 for continuous playback.</p>'
+                '<button>Save settings</button></fieldset></form>'
             )
             selection = player.state.snapshot()
             address = selection.get("earbuds_mac") or player.config.get("earbuds_mac")
@@ -309,7 +353,9 @@ def handler_for(player, token):
                     f'<option value="">Choose your earbuds</option>{options}</select>'
                     '<button>Pair and use earbuds</button></form>'
                 )
-            bluetooth += "</fieldset>"
+            return playback + settings + bluetooth + "</fieldset>"
+
+        def shows_page(self, status):
             try:
                 selected = set(player.state.snapshot().get("folders", []))
                 options = []
@@ -317,20 +363,17 @@ def handler_for(player, token):
                     checked = " checked" if name in selected else ""
                     safe = escape(name)
                     options.append(f'<label><input type="checkbox" name="show" value="{safe}"{checked}>{safe}</label>')
-                form = (f'<form method="post"><input type="hidden" name="token" value="{token}">'
+                form = (f'<form method="post" action="/shows">{token_input}'
                         '<fieldset><legend>Shows in rotation</legend>'
                         + ("".join(options) or "<p>No show folders found.</p>")
-                        + '</fieldset><button>Save rotation</button><a href="/">Refresh</a></form>')
+                        + '</fieldset><button>Save rotation</button><a href="/shows">Refresh</a></form>')
             except OSError:
-                form = '<p>The media share is unavailable.</p><a href="/">Retry</a>'
-                status = 503 if status == 200 and not message else status
-            self.reply(status, PAGE.replace("{playback}", playback).replace("{bluetooth}", bluetooth)
-                       .replace("{status}", escape(player.status))
-                       .replace("{notice}", notice).replace("{form}", form))
+                return '<p>The media share is unavailable.</p><a href="/shows">Retry</a>', 503
+            return form, status
 
         def do_POST(self):
             path = self.path.split("?")[0]
-            if path not in {"/", "/playback", "/bluetooth/scan", "/bluetooth/pair"}:
+            if path not in {"/", "/shows", "/settings", "/playback", "/bluetooth/scan", "/bluetooth/pair"}:
                 self.send_error(404)
                 return
             try:
@@ -353,7 +396,10 @@ def handler_for(player, token):
                 player.events.put(action)
                 self.redirect("/")
                 return
-            if path != "/":
+            if path == "/settings":
+                self.save_settings(fields)
+                return
+            if path.startswith("/bluetooth/"):
                 self.change_bluetooth(path, fields)
                 return
             try:
@@ -366,7 +412,24 @@ def handler_for(player, token):
             except OSError:
                 self.send_error(503, "Unable to save the selection.")
                 return
-            self.redirect("/?saved=1")
+            self.redirect("/shows?saved=1")
+
+        def save_settings(self, fields):
+            try:
+                volume = int(fields.get("volume", [""])[0])
+                sleep_minutes = int(fields.get("sleep_minutes", [""])[0])
+                if not 0 <= volume <= 100 or not 0 <= sleep_minutes <= 1440:
+                    raise ValueError
+            except ValueError:
+                self.render("Enter a volume from 0 to 100 and a timer from 0 to 1440 minutes.", 400)
+                return
+            try:
+                player.state.save(volume=volume, sleep_minutes=sleep_minutes)
+            except OSError:
+                self.render("Unable to save playback settings.", 503)
+                return
+            player.events.put("settings")
+            self.redirect("/?settings=saved")
 
         def redirect(self, location):
             self.send_response(303)

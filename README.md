@@ -51,11 +51,12 @@ Use a 2.4 GHz Wi-Fi network for the Zero 2 W.
    and leave it off internet port forwards.
 4. Reboot if the installer added the GPIO group. Visit
    `http://<pi-ip>:8080` and put the earbuds in pairing mode. Under
-   **Bluetooth earbuds**, click **Scan for earbuds**, wait for the scan
+   **Settings → Bluetooth earbuds**, click **Scan for earbuds**, wait for the scan
    to finish, select your earbuds by name, and click **Pair and use earbuds**.
    The player saves the selection and uses it the next time playback starts.
-5. Check the show folders and choose **Save rotation**. Take the earbuds
-   out of the case and press the arcade button or click **Play** on the page.
+5. Open **Shows**, check the folders, and choose **Save rotation**. Take the
+   earbuds out of the case and press the arcade button or click **Play** on
+   **Settings**.
    Click **Stop** to stop playback or cancel a pending earbud connection.
 
    To confirm the player started after a reboot, run
@@ -84,10 +85,13 @@ next start. The player waits up to about 25 seconds for its configured earbuds,
 and stops if their audio sink disappears. If the earbuds reconnect to a phone
 first, disconnect them there or dedicate the pair to the player.
 
-Edit `~/.config/bedside-player/config.json` to change the port, volume
-(percent), GPIO or sleep timer. Set `sleep_minutes` to `0` for
-continuous playback. Apply changes with
-`systemctl --user restart bedside-player`.
+Use **Settings → Playback settings** to save the volume (0–100%) and sleep
+timer (0–1440 minutes). Volume changes are sent to the current episode and
+used at the next start. Timer changes take effect the next time you start
+playback. Set the timer to zero for continuous playback. Web settings are
+saved across restarts and override the corresponding defaults in
+`~/.config/bedside-player/config.json`. Edit that file for the port or GPIO
+and apply those changes with `systemctl --user restart bedside-player`.
 
 ## Troubleshooting
 
