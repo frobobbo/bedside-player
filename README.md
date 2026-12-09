@@ -82,6 +82,15 @@ settings, show rotation, saved bookmarks, and Bluetooth pairings are kept.
 If you installed from copied files, use a Git clone or rerun the installer
 from the updated files with the same NFS export.
 
+For later app updates, open **Settings → Software update** and click
+**Update Bedside Player**. This button is available after installing from
+a Git clone and uses that checkout's configured upstream. It updates
+the app and its user service without sudo. Use `bash update.sh` for
+updates that also need system packages or system-level configuration.
+The web update restarts playback. Refresh Settings to see the result.
+If it fails, run `journalctl --user -u bedside-player-update.service -n 40 --no-pager`
+on the Pi. Anyone who can access this LAN web interface can start an update.
+
 ## How the rotation works
 
 Organize the share with one top-level folder per show. Season folders are

@@ -71,6 +71,8 @@ class Player:
         self.config = config
         self.state = state
         self.ipc = ipc
+        self.update_checkout = Path(__file__).resolve().with_name("checkout")
+        self.update_status = ipc.with_name("bedside-player-update.status")
         self.mpv_config = state.path.parent / "mpv"
         self.root = Path(config["media_root"])
         self.events = queue.Queue()
@@ -290,6 +292,7 @@ def handler_for(player, token):
             messages = {
                 "/shows?saved=1": "Rotation saved. Changes apply the next time you start playback.",
                 "/?settings=saved": "Playback settings saved.",
+                "/?update=started": "Update started. Refresh Settings after the player restarts.",
                 "/?bluetooth=scanned": "Scan finished. Select your earbuds below.",
                 "/?bluetooth=paired": "Earbuds paired. The next playback start will use them.",
             }
@@ -353,7 +356,21 @@ def handler_for(player, token):
                     f'<option value="">Choose your earbuds</option>{options}</select>'
                     '<button>Pair and use earbuds</button></form>'
                 )
-            return playback + settings + bluetooth + "</fieldset>"
+            update = ""
+            if player.update_checkout.is_file():
+                message = ""
+                try:
+                    message = player.update_status.read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
+                update = (
+                    f'<form method="post" action="/update">{token_input}'
+                    '<fieldset><legend>Software update</legend>'
+                    '<p>Install the latest app code from Git. The player will restart.</p>'
+                    + (f'<p role="status">{escape(message)}</p>' if message else "")
+                    + '<button>Update Bedside Player</button></fieldset></form>'
+                )
+            return playback + settings + bluetooth + "</fieldset>" + update
 
         def shows_page(self, status):
             try:
@@ -373,7 +390,7 @@ def handler_for(player, token):
 
         def do_POST(self):
             path = self.path.split("?")[0]
-            if path not in {"/", "/shows", "/settings", "/playback", "/bluetooth/scan", "/bluetooth/pair"}:
+            if path not in {"/", "/shows", "/settings", "/playback", "/update", "/bluetooth/scan", "/bluetooth/pair"}:
                 self.send_error(404)
                 return
             try:
@@ -398,6 +415,9 @@ def handler_for(player, token):
                 return
             if path == "/settings":
                 self.save_settings(fields)
+                return
+            if path == "/update":
+                self.start_update()
                 return
             if path.startswith("/bluetooth/"):
                 self.change_bluetooth(path, fields)
@@ -430,6 +450,22 @@ def handler_for(player, token):
                 return
             player.events.put("settings")
             self.redirect("/?settings=saved")
+
+        def start_update(self):
+            try:
+                checkout = Path(player.update_checkout.read_text(encoding="utf-8").strip())
+                script = checkout / "update.sh"
+                if not checkout.is_absolute() or not script.is_file():
+                    raise FileNotFoundError(script)
+                subprocess.run([
+                    "systemd-run", "--user", "--collect", "--unit=bedside-player-update",
+                    "/bin/bash", str(script), "--app-only",
+                ], stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+            except (OSError, subprocess.SubprocessError):
+                logging.exception("Could not start the Bedside Player updater")
+                self.render("Could not start the updater. An update may already be running.", 503)
+                return
+            self.redirect("/?update=started")
 
         def redirect(self, location):
             self.send_response(303)

@@ -1,6 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+app_dir="$HOME/.local/share/bedside-player"
+config_dir="$HOME/.config/bedside-player"
+
+install_app() {
+    mkdir -p "$app_dir" "$HOME/.config/systemd/user"
+    install -m 644 "$source_dir/player.py" "$source_dir/bluetooth.py" "$app_dir/"
+    install -m 644 "$source_dir/bedside-player.service" "$HOME/.config/systemd/user/bedside-player.service"
+    if [[ -f "$source_dir/update.sh" && "$(git -C "$source_dir" rev-parse --show-toplevel 2>/dev/null)" == "$source_dir" ]]; then
+        printf '%s\n' "$source_dir" > "$app_dir/checkout"
+    else
+        rm -f -- "$app_dir/checkout"
+    fi
+    systemctl --user daemon-reload
+}
+
+if [[ ${1:-} == --app-only && $# == 1 ]]; then
+    if [[ $EUID == 0 || -z ${XDG_RUNTIME_DIR:-} || ! -f "$config_dir/config.json" ]]; then
+        echo "App-only updates require an existing installation and its regular Pi user." >&2
+        exit 2
+    fi
+    install_app
+    systemctl --user restart bedside-player.service
+    exit
+fi
+
 if [[ $# -lt 1 || $# -gt 2 || ! $1 =~ ^[A-Za-z0-9._-]+:/[A-Za-z0-9_./-]*$ ]]; then
     echo "Usage: bash install.sh NAS_HOST:/export/path [AA:BB:CC:DD:EE:FF]" >&2
     exit 2
@@ -15,9 +41,6 @@ if [[ $EUID == 0 || -z ${XDG_RUNTIME_DIR:-} ]]; then
     exit 2
 fi
 
-source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-app_dir="$HOME/.local/share/bedside-player"
-config_dir="$HOME/.config/bedside-player"
 mkdir -p "$app_dir" "$config_dir" "$HOME/.config/systemd/user"
 sudo apt-get update
 sudo apt-get install -y bluez mpv nfs-common pipewire-audio pulseaudio-utils python3-dbus python3-gpiozero python3-lgpio
@@ -78,8 +101,6 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable --now mnt-bedside.automount
 
-install -m 644 "$source_dir/player.py" "$app_dir/player.py"
-install -m 644 "$source_dir/bluetooth.py" "$app_dir/bluetooth.py"
 if [[ ! -e "$config_dir/config.json" ]]; then
     cat > "$config_dir/config.json" <<EOF
 {
@@ -89,14 +110,13 @@ if [[ ! -e "$config_dir/config.json" ]]; then
   "bind": "0.0.0.0",
   "port": 8080,
   "sleep_minutes": 45,
-  "volume": 85
+  "volume": 35
 }
 EOF
 else
     echo "Existing config kept at $config_dir/config.json."
 fi
-install -m 644 "$source_dir/bedside-player.service" "$HOME/.config/systemd/user/bedside-player.service"
-systemctl --user daemon-reload
+install_app
 systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
 systemctl --user restart wireplumber.service
 systemctl --user enable bedside-player.service
