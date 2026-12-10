@@ -194,6 +194,36 @@ and apply those changes with `systemctl --user restart bedside-player`.
 If the share mounts but folders are missing or inaccessible, check export
 permissions and the Pi user's read and directory traversal access.
 
+### Playback buffering and debug logs
+
+Bedside Player enables mpv read-ahead even when NFS files appear as local
+paths. It targets 15 seconds of buffered media, with a 24 MiB forward
+cache cap and up to 4 MiB for recent data. Playback starts after up to two
+seconds of media is buffered. A slow network can take longer to supply
+that data.
+
+To change these settings, add or edit the following keys in
+`~/.config/bedside-player/config.json`. Use `0` to disable the buffer.
+
+```json
+{
+  "network_buffer_seconds": 15,
+  "debug_logging": true
+}
+```
+
+Keep your other config keys. Restart Bedside Player and follow the log
+while reproducing the issue:
+
+```bash
+systemctl --user restart bedside-player
+journalctl --user -u bedside-player -f
+```
+
+Debug logging includes episode paths, the selected audio output, and
+mpv messages about buffering and playback. Set `debug_logging` back to
+`false` and restart the service after troubleshooting.
+
 ### Bluetooth scan fails or finds no devices
 
 Put the earbuds in pairing mode before starting a scan. Disconnect them from

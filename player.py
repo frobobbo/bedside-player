@@ -89,6 +89,8 @@ class Player:
         self.index = 0
         self.sink = None
         self.earbuds_mac = None
+        self.network_buffer_seconds = config.get("network_buffer_seconds", 15)
+        self.debug_logging = config.get("debug_logging", False)
         self.connection_led = None
         self.next_led_check = 0
         self.bluetooth_lock = threading.Lock()
@@ -148,6 +150,8 @@ class Player:
         self.connection_led.value = ready
 
     def stop(self, message="Stopped"):
+        if self.active:
+            logging.debug("Stopping playback: %s", message)
         self.pending = False
         self.deadline = None
         process, self.process = self.process, None
@@ -187,15 +191,32 @@ class Player:
         self.mpv_config.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state.save(episode=str(episode))
         self.ipc.unlink(missing_ok=True)
-        self.process = subprocess.Popen([
-            "mpv", f"--config-dir={self.mpv_config}", "--no-video", "--no-terminal", "--ytdl=no",
+        command = [
+            "mpv", f"--config-dir={self.mpv_config}", "--no-video", "--ytdl=no",
             "--audio-display=no", "--ao=pulse", f"--audio-device=pulse/{self.sink}",
             f"--input-ipc-server={self.ipc}", "--save-position-on-quit",
             f"--watch-later-directory={self.mpv_config / 'watch_later'}",
             "--watch-later-options=start",
             "--resume-playback-check-mtime=yes",
-            f"--volume={self.playback_setting('volume', 35)}", "--", str(self.root / episode),
-        ], stdin=subprocess.DEVNULL)
+            f"--volume={self.playback_setting('volume', 35)}",
+        ]
+        if self.network_buffer_seconds:
+            command.extend([
+                "--cache=yes", f"--cache-secs={self.network_buffer_seconds}",
+                "--demuxer-max-bytes=24MiB", "--demuxer-max-back-bytes=4MiB",
+                "--cache-pause=yes", "--cache-pause-initial=yes",
+                f"--cache-pause-wait={min(2, self.network_buffer_seconds)}",
+            ])
+        else:
+            command.append("--cache=no")
+        if self.debug_logging:
+            command.extend(["--terminal=yes", "--input-terminal=no", "--quiet", "--msg-level=all=v"])
+        else:
+            command.append("--no-terminal")
+        logging.debug("Starting %s on %s with %s seconds of read-ahead", episode,
+                      self.sink, self.network_buffer_seconds)
+        self.process = subprocess.Popen([*command, "--", str(self.root / episode)],
+                                        stdin=subprocess.DEVNULL)
         self.status = f"Playing · {episode}"
 
     def tick(self):
@@ -560,6 +581,12 @@ def main():
     parser.add_argument("--no-gpio", action="store_true", help="Start only the web interface for testing")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    buffer_seconds = config.get("network_buffer_seconds", 15)
+    if type(buffer_seconds) is not int or not 0 <= buffer_seconds <= 120:
+        parser.error("network_buffer_seconds must be an integer from 0 to 120")
+    if type(config.get("debug_logging", False)) is not bool:
+        parser.error("debug_logging must be true or false")
+    logging.basicConfig(level=logging.DEBUG if config.get("debug_logging", False) else logging.WARNING)
     button_pin = config.get("gpio", 17)
     led_pin = config.get("connection_led_gpio")
     if not args.no_gpio and led_pin is not None:

@@ -118,6 +118,8 @@ if [[ ! -e "$config_dir/config.json" ]]; then
   "bind": "0.0.0.0",
   "port": 8080,
   "sleep_minutes": 45,
+  "network_buffer_seconds": 15,
+  "debug_logging": false,
   "volume": 35
 }
 EOF
