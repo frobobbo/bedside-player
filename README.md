@@ -160,6 +160,35 @@ the Pi, even with playback stopped. It turns off when that output disappears.
 
 ## How the rotation works
 
+### Daily local downloads
+
+Bedside Player downloads three episodes to the Pi every day at **noon
+Eastern**, starting with the saved episode and including the two after it.
+If fewer than three episodes are selected, it downloads only the available
+episodes. The timer catches up after a missed run when the Pi comes back
+online. The first download is also scheduled shortly after installation.
+
+Play reads from the downloaded files, so the NAS does not need to be
+reachable while listening. After the last downloaded episode ends, the
+next episode is saved as the starting point for the next download.
+Existing mpv bookmarks for the same files are carried over when first
+playing the local copy.
+
+After changing the Shows selection, wait for the next download or start it
+immediately from the Pi as the Bedside Player user:
+
+```bash
+systemctl --user start --no-block bedside-player-cache.service
+systemctl --user list-timers bedside-player-cache.timer
+sudo journalctl -b _SYSTEMD_USER_UNIT=bedside-player-cache.service -n 40 --no-pager
+```
+
+Downloads live in `~/.local/state/bedside-player/episodes`. The Pi needs
+enough free space for the incoming files alongside its previous copies,
+plus a 512 MiB reserve. A failed download leaves the previous cache
+available. Set `"local_playback": false` in the config and restart the
+player to stream directly from the NAS again.
+
 Organize the share with one top-level folder per show. Season folders are
 optional. The player searches each chosen folder recursively and sorts by
 show, season folder and filename with numeric ordering. It finishes one
@@ -196,7 +225,7 @@ permissions and the Pi user's read and directory traversal access.
 
 ### Playback buffering and debug logs
 
-Bedside Player enables mpv read-ahead even when NFS files appear as local
+With local playback disabled, Bedside Player enables mpv read-ahead even when NFS files appear as local
 paths. It targets 15 seconds of buffered media, with a 24 MiB forward
 cache cap and up to 4 MiB for recent data. Playback starts after up to two
 seconds of media is buffered. A slow network can take longer to supply

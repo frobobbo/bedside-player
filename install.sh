@@ -8,9 +8,10 @@ config_dir="$HOME/.config/bedside-player"
 install_app() {
     mkdir -p "$app_dir" "$HOME/.config/systemd/user"
     install -m 644 "$source_dir/player.py" "$source_dir/bluetooth.py" \
-        "$source_dir/VERSION" "$source_dir/check-update.py" "$app_dir/"
+        "$source_dir/VERSION" "$source_dir/check-update.py" "$source_dir/episode-cache.py" "$app_dir/"
     install -m 644 "$source_dir/bedside-player.service" \
         "$source_dir/bedside-player-update-check.service" "$source_dir/bedside-player-update-check.timer" \
+        "$source_dir/bedside-player-cache.service" "$source_dir/bedside-player-cache.timer" \
         "$HOME/.config/systemd/user/"
     if [[ -f "$source_dir/update.sh" && "$(git -C "$source_dir" rev-parse --show-toplevel 2>/dev/null)" == "$source_dir" ]]; then
         git -C "$source_dir" rev-parse HEAD > "$app_dir/REVISION"
@@ -22,6 +23,8 @@ install_app() {
     systemctl --user daemon-reload
     systemctl --user enable bedside-player-update-check.timer
     systemctl --user restart bedside-player-update-check.timer
+    systemctl --user enable bedside-player-cache.timer
+    systemctl --user restart bedside-player-cache.timer
 }
 
 if [[ ${1:-} == --app-only && $# == 1 ]]; then
@@ -118,6 +121,7 @@ if [[ ! -e "$config_dir/config.json" ]]; then
   "bind": "0.0.0.0",
   "port": 8080,
   "sleep_minutes": 45,
+  "local_playback": true,
   "network_buffer_seconds": 15,
   "debug_logging": false,
   "volume": 35

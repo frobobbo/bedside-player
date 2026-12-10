@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import hmac
 import json
 import logging
@@ -47,6 +48,11 @@ def raise_walk_error(error):
     raise error
 
 
+def cached_episode(cache, root, episode):
+    digest = hashlib.sha256(os.fsencode(root / episode)).hexdigest()
+    return cache / f"{digest}{episode.suffix.lower()}"
+
+
 class State:
     def __init__(self, path):
         self.path = path
@@ -78,6 +84,9 @@ class Player:
         self.update_check_status = state.path.with_name("update-check.status")
         self.mpv_config = state.path.parent / "mpv"
         self.root = Path(config["media_root"])
+        self.local_playback = config.get("local_playback", True)
+        self.episode_cache = state.path.parent / "episodes"
+        self.next_cached_episode = None
         self.events = queue.Queue()
         self.status = "Stopped"
         self.process = None
@@ -174,11 +183,27 @@ class Player:
             self.status = "Select at least one folder on the Shows tab."
             return
         self.status = "Reading show folders…"
-        self.rotation = episodes(self.root, selected["folders"])
+        cursor = selected.get("episode")
+        if self.local_playback:
+            try:
+                manifest = json.loads((self.episode_cache / "rotation.json").read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                self.status = "No local episodes yet. Wait for the scheduled download."
+                return
+            if (manifest["root"] != str(self.root)
+                    or set(manifest["folders"]) != set(selected["folders"])):
+                self.status = "Show selection changed. Wait for the next local download."
+                return
+            self.rotation = [Path(episode) for episode in manifest["episodes"]]
+            self.next_cached_episode = manifest["next_episode"]
+            if cursor and Path(cursor) not in self.rotation and cursor != manifest["saved_episode"]:
+                self.status = "The saved episode is not downloaded yet. Wait for the next download."
+                return
+        else:
+            self.rotation = episodes(self.root, selected["folders"])
         if not self.rotation:
             self.status = "No playable episodes found in the selected folders."
             return
-        cursor = selected.get("episode")
         self.index = next((index for index, path in enumerate(self.rotation)
                            if str(path) == cursor), 0)
         self.pending = True
@@ -188,6 +213,14 @@ class Player:
 
     def play_episode(self):
         episode = self.rotation[self.index]
+        source = self.root / episode
+        playback_file = source
+        if self.local_playback:
+            playback_file = cached_episode(self.episode_cache, self.root, episode)
+            if not playback_file.is_file():
+                self.stop("Episode is not downloaded yet. Wait for the next download.")
+                return
+            self.migrate_bookmark(source, playback_file)
         self.mpv_config.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state.save(episode=str(episode))
         self.ipc.unlink(missing_ok=True)
@@ -200,7 +233,7 @@ class Player:
             "--resume-playback-check-mtime=yes",
             f"--volume={self.playback_setting('volume', 35)}",
         ]
-        if self.network_buffer_seconds:
+        if not self.local_playback and self.network_buffer_seconds:
             command.extend([
                 "--cache=yes", f"--cache-secs={self.network_buffer_seconds}",
                 "--demuxer-max-bytes=24MiB", "--demuxer-max-back-bytes=4MiB",
@@ -213,11 +246,21 @@ class Player:
             command.extend(["--terminal=yes", "--input-terminal=no", "--quiet", "--msg-level=all=v"])
         else:
             command.append("--no-terminal")
-        logging.debug("Starting %s on %s with %s seconds of read-ahead", episode,
-                      self.sink, self.network_buffer_seconds)
-        self.process = subprocess.Popen([*command, "--", str(self.root / episode)],
+        logging.debug("Starting %s on %s", playback_file, self.sink)
+        self.process = subprocess.Popen([*command, "--", str(playback_file)],
                                         stdin=subprocess.DEVNULL)
         self.status = f"Playing · {episode}"
+
+    def migrate_bookmark(self, source, playback_file):
+        # mpv keys watch-later files by the MD5 of the input path.
+        bookmarks = self.mpv_config / "watch_later"
+        old_key = hashlib.md5(os.fsencode(source), usedforsecurity=False).hexdigest()
+        new_key = hashlib.md5(os.fsencode(playback_file), usedforsecurity=False).hexdigest()
+        for old, new in ((old_key.upper(), new_key.upper()), (old_key, new_key)):
+            previous, current = bookmarks / old, bookmarks / new
+            if previous.is_file() and not current.exists():
+                previous.replace(current)
+                return
 
     def tick(self):
         now = time.monotonic()
@@ -248,6 +291,10 @@ class Player:
                 return
         code = self.process.poll()
         if code == 0:
+            if self.local_playback and self.index == len(self.rotation) - 1:
+                self.state.save(episode=self.next_cached_episode)
+                self.stop("Local episodes finished. The next download will continue the rotation.")
+                return
             self.index = (self.index + 1) % len(self.rotation)
             self.play_episode()
         elif code is not None:
@@ -581,6 +628,8 @@ def main():
     parser.add_argument("--no-gpio", action="store_true", help="Start only the web interface for testing")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    if type(config.get("local_playback", True)) is not bool:
+        parser.error("local_playback must be true or false")
     buffer_seconds = config.get("network_buffer_seconds", 15)
     if type(buffer_seconds) is not int or not 0 <= buffer_seconds <= 120:
         parser.error("network_buffer_seconds must be an integer from 0 to 120")

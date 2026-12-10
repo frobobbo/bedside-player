@@ -1,0 +1,7 @@
+[Unit]
+Description=Download the next Bedside Player episodes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/bedside-player/episode-cache.py %h/.config/bedside-player/config.json
+TimeoutStartSec=45min
