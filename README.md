@@ -21,6 +21,8 @@ Shut down the Pi and unplug it before connecting the switch or LED.
 Use the physical pin numbers on the 40-pin header when wiring. In the
 software settings, GPIO numbers use BCM numbering.
 
+![Raspberry Pi 40-pin header pinout showing physical pin positions and BCM GPIO numbers](docs/raspberry-pi-pinout.webp)
+
 ```mermaid
 flowchart TB
     Supply["5 V Micro-USB supply"] -->|PWR IN| Pi["Raspberry Pi Zero 2 W"]
