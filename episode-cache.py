@@ -1,13 +1,52 @@
 import argparse
+import fcntl
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
 
-from player import State, cached_episode, episodes
+from player import DOWNLOAD_COUNT, MEDIA, State, cached_episode, episodes
 
 
 FREE_SPACE_RESERVE = 512 * 1024 * 1024
+CLEANUP_THRESHOLD = 80
+CACHE_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def drive_usage_percent(cache):
+    usage = shutil.disk_usage(cache)
+    return 100 * usage.used / (usage.used + usage.free)
+
+
+def cleanup(cache):
+    if not cache.is_dir() or drive_usage_percent(cache) < CLEANUP_THRESHOLD:
+        return
+
+    try:
+        manifest = json.loads((cache / "rotation.json").read_text(encoding="utf-8"))
+        root = Path(manifest["root"])
+        protected = {cached_episode(cache, root, Path(episode)).name
+                     for episode in manifest["episodes"]}
+    except FileNotFoundError:
+        protected = set()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Skipping episode cleanup because the current rotation cannot be read: {error}")
+        return
+
+    candidates = sorted(
+        (item for item in cache.iterdir()
+         if CACHE_DIGEST.fullmatch(item.stem) and item.suffix in MEDIA and item.name not in protected
+         and not item.is_symlink() and item.is_file()),
+        key=lambda item: item.stat().st_mtime_ns,
+    )
+    for item in candidates:
+        if drive_usage_percent(cache) < CLEANUP_THRESHOLD:
+            return
+        item.unlink()
+        print(f"Removed old cached episode {item.name}", flush=True)
+    if drive_usage_percent(cache) >= CLEANUP_THRESHOLD:
+        print("Drive is still at least 80% full after removing eligible cached episodes.")
 
 
 def refresh(config, state):
@@ -26,15 +65,13 @@ def refresh(config, state):
     start = next((i for i, episode in enumerate(rotation)
                   if str(episode) == selection.get("episode")), 0)
     window = [rotation[(start + offset) % len(rotation)]
-              for offset in range(min(3, len(rotation)))]
+              for offset in range(min(DOWNLOAD_COUNT, len(rotation)))]
     cache.mkdir(mode=0o700, exist_ok=True)
-    keep = set()
     with tempfile.TemporaryDirectory(prefix="download-", dir=cache) as staging:
         copies = []
         for episode in window:
             source = root / episode
             destination = cached_episode(cache, root, episode)
-            keep.add(destination.name)
             expected = source.stat()
             if destination.is_file():
                 current = destination.stat()
@@ -61,29 +98,31 @@ def refresh(config, state):
             "root": str(root),
             "folders": folders,
             "saved_episode": selection.get("episode"),
+            "rotation_size": len(rotation),
             "episodes": [str(episode) for episode in window],
             "next_episode": str(rotation[(start + len(window)) % len(rotation)]),
         }), encoding="utf-8")
         manifest.replace(cache / "rotation.json")
 
-    # Only prune files named by the cache's own filename scheme.
-    for item in cache.iterdir():
-        digest = item.stem
-        if (item.name not in keep and len(digest) == 64
-                and all(char in "0123456789abcdef" for char in digest)
-                and item.is_file()):
-            item.unlink()
     print(f"{len(window)} episodes ready for local playback.")
 
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--cleanup-only", action="store_true",
+                        help="Remove old cached episodes if the drive is at least 80%% full")
     parser.add_argument("config", type=Path)
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     state_dir = Path.home() / ".local/state/bedside-player"
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    refresh(config, State(state_dir / "state.json"))
+    cache = state_dir / "episodes"
+    with (state_dir / "episode-cache.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cleanup(cache)
+        if not args.cleanup_only:
+            refresh(config, State(state_dir / "state.json"))
+            cleanup(cache)
 
 
 if __name__ == "__main__":

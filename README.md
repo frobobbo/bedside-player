@@ -166,7 +166,11 @@ Bedside Player downloads three episodes to the Pi every day at **noon
 Eastern**, starting with the saved episode and including the two after it.
 If fewer than three episodes are selected, it downloads only the available
 episodes. The timer catches up after a missed run when the Pi comes back
-online. The first download is also scheduled shortly after installation.
+online. When the player service starts, it also checks that three episodes
+are available from the saved position (or all available episodes if the
+rotation is shorter). If files are missing, it queues a download in the
+background so the web interface can start immediately. Set
+`"download_on_startup": false` to keep only the daily schedule.
 
 Play reads from the downloaded files, so the NAS does not need to be
 reachable while listening. After the last downloaded episode ends, the
@@ -188,6 +192,16 @@ enough free space for the incoming files alongside its previous copies,
 plus a 512 MiB reserve. A failed download leaves the previous cache
 available. Set `"local_playback": false` in the config and restart the
 player to stream directly from the NAS again.
+
+The download service checks disk usage before and after refreshing the cache.
+At 80% usage or higher, it deletes older cached episodes first, based on
+file modification time, until usage drops below 80% or only protected files
+remain. It preserves the downloaded rotation and never touches the NAS.
+Run cleanup manually without downloading episodes with this command.
+
+```bash
+python3 ~/.local/share/bedside-player/episode-cache.py --cleanup-only ~/.config/bedside-player/config.json
+```
 
 Organize the share with one top-level folder per show. Season folders are
 optional. The player searches each chosen folder recursively and sorts by

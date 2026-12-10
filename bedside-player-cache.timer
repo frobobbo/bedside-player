@@ -3,7 +3,6 @@ Description=Download Bedside Player episodes daily at noon Eastern
 
 [Timer]
 OnCalendar=*-*-* 12:00:00 America/New_York
-OnActiveSec=2min
 AccuracySec=1s
 Persistent=true
 

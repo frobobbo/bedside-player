@@ -20,6 +20,8 @@ from bluetooth import pair_device, scan_devices
 
 
 MEDIA = {".mkv", ".mp4", ".m4v", ".avi", ".webm", ".mov", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav"}
+DOWNLOAD_COUNT = 3
+BUTTON_DEBOUNCE_SECONDS = 0.02
 
 
 def natural_key(value):
@@ -112,6 +114,41 @@ class Player:
     def playback_setting(self, key, default):
         return self.state.snapshot().get(key, self.config.get(key, default))
 
+    def cached_rotation(self):
+        return json.loads((self.episode_cache / "rotation.json").read_text(encoding="utf-8"))
+
+    def cache_ready(self, selection):
+        try:
+            manifest = self.cached_rotation()
+            if (manifest["root"] != str(self.root)
+                    or set(manifest["folders"]) != set(selection["folders"])):
+                return False
+            rotation = manifest["episodes"]
+            cursor = selection.get("episode")
+            if cursor in rotation:
+                rotation = rotation[rotation.index(cursor):]
+            elif cursor and cursor != manifest["saved_episode"]:
+                return False
+            needed = min(DOWNLOAD_COUNT, manifest.get("rotation_size", DOWNLOAD_COUNT))
+            return 0 < needed <= len(rotation) and all(
+                cached_episode(self.episode_cache, self.root, Path(episode)).is_file()
+                for episode in rotation[:needed]
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def queue_startup_download(self):
+        if not self.local_playback or not self.config.get("download_on_startup", True):
+            return
+        selection = self.state.snapshot()
+        if not selection.get("folders") or self.cache_ready(selection):
+            return
+        try:
+            subprocess.run(["systemctl", "--user", "start", "--no-block",
+                            "bedside-player-cache.service"], check=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            logging.exception("Could not queue the startup episode download")
+
     def update_check(self):
         try:
             status = json.loads(self.update_check_status.read_text(encoding="utf-8"))
@@ -186,7 +223,7 @@ class Player:
         cursor = selected.get("episode")
         if self.local_playback:
             try:
-                manifest = json.loads((self.episode_cache / "rotation.json").read_text(encoding="utf-8"))
+                manifest = self.cached_rotation()
             except (FileNotFoundError, ValueError):
                 self.status = "No local episodes yet. Wait for the scheduled download."
                 return
@@ -630,6 +667,8 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     if type(config.get("local_playback", True)) is not bool:
         parser.error("local_playback must be true or false")
+    if type(config.get("download_on_startup", True)) is not bool:
+        parser.error("download_on_startup must be true or false")
     buffer_seconds = config.get("network_buffer_seconds", 15)
     if type(buffer_seconds) is not int or not 0 <= buffer_seconds <= 120:
         parser.error("network_buffer_seconds must be an integer from 0 to 120")
@@ -650,7 +689,7 @@ def main():
         button = None
         if not args.no_gpio:
             from gpiozero import Button, LED
-            button = Button(button_pin, pull_up=True, bounce_time=0.12)
+            button = Button(button_pin, pull_up=True, bounce_time=BUTTON_DEBOUNCE_SECONDS)
             button.when_pressed = lambda: player.events.put("toggle")
             if led_pin is not None:
                 player.connection_led = LED(led_pin, initial_value=False)
@@ -658,6 +697,8 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: player.events.put("shutdown"))
         signal.signal(signal.SIGINT, lambda *_: player.events.put("shutdown"))
         try:
+            if not args.no_gpio:
+                player.queue_startup_download()
             player.run()
         finally:
             if player.connection_led is not None:

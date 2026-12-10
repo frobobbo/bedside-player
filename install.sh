@@ -122,6 +122,7 @@ if [[ ! -e "$config_dir/config.json" ]]; then
   "port": 8080,
   "sleep_minutes": 45,
   "local_playback": true,
+  "download_on_startup": true,
   "network_buffer_seconds": 15,
   "debug_logging": false,
   "volume": 35

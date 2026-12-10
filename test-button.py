@@ -7,11 +7,13 @@ from signal import pause
 from gpiozero import Button
 from gpiozero.exc import GPIOZeroError
 
+from player import BUTTON_DEBOUNCE_SECONDS
+
 
 def main():
     os.environ.setdefault("GPIOZERO_PIN_FACTORY", "lgpio")
     try:
-        with Button(17, pull_up=True, bounce_time=0.12) as button:
+        with Button(17, pull_up=True, bounce_time=BUTTON_DEBOUNCE_SECONDS) as button:
             button.when_pressed = lambda: print("Pressed", flush=True)
             button.when_released = lambda: print("Released", flush=True)
             print("Testing BCM GPIO 17 (physical pin 11). Press Ctrl+C to exit.", flush=True)
