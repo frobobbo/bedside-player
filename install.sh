@@ -116,8 +116,8 @@ if [[ ! -e "$config_dir/config.json" ]]; then
 {
   "media_root": "/mnt/bedside",
   "earbuds_mac": "${earbuds_mac^^}",
-  "gpio": 17,
-  "connection_led_gpio": null,
+  "gpio": 22,
+  "connection_led_gpio": 23,
   "bind": "0.0.0.0",
   "port": 8080,
   "sleep_minutes": 45,

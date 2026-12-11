@@ -675,7 +675,7 @@ def main():
     if type(config.get("debug_logging", False)) is not bool:
         parser.error("debug_logging must be true or false")
     logging.basicConfig(level=logging.DEBUG if config.get("debug_logging", False) else logging.WARNING)
-    button_pin = config.get("gpio", 17)
+    button_pin = config.get("gpio", 22)
     led_pin = config.get("connection_led_gpio")
     if not args.no_gpio and led_pin is not None:
         if type(led_pin) is not int or not 2 <= led_pin <= 27 or led_pin == button_pin:

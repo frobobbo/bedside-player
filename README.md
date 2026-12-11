@@ -26,9 +26,9 @@ software settings, GPIO numbers use BCM numbering.
 ```mermaid
 flowchart TB
     Supply["5 V Micro-USB supply"] -->|PWR IN| Pi["Raspberry Pi Zero 2 W"]
-    Pi ---|Pin 11 · BCM 17| Switch["Arcade switch · NO to COM"]
+    Pi ---|Pin 15 · BCM 22| Switch["Arcade switch · NO to COM"]
     Switch --- ButtonGround["Pi pin 6 · Ground"]
-    Pi -->|Pin 13 · BCM 27| Resistor["470 Ω resistor"]
+    Pi -->|Pin 16 · BCM 23| Resistor["470 Ω resistor"]
     Resistor --> LED["Status LED · anode to cathode"]
     LED --- LEDGround["Pi pin 14 · Ground"]
     Pi -.->|Bluetooth audio| Earbuds["Sleep A20 earbuds"]
@@ -39,9 +39,9 @@ flowchart TB
 
 | Circuit | Pi connection | Other end |
 |---|---|---|
-| Arcade button signal | Physical pin **11** (BCM **17**) | Switch **NO** |
+| Arcade button signal | Physical pin **15** (BCM **22**) | Switch **NO** |
 | Arcade button return | Physical pin **6** (GND) | Switch **COM** |
-| Status LED signal | Physical pin **13** (BCM **27**) | **470 Ω resistor** in series with the LED **anode** (long leg) |
+| Status LED signal | Physical pin **16** (BCM **23**) | **470 Ω resistor** in series with the LED **anode** (long leg) |
 | Status LED return | Physical pin **14** (GND) | LED **cathode** (short leg) |
 | Pi power | Micro-USB port marked **PWR IN** | 5 V Micro-USB power supply |
 
@@ -57,7 +57,7 @@ USB-C cable and has no electrical connection to the Pi.
 ## Setup
 
 1. With the Pi powered off, wire the arcade switch's **COM** to ground
-   (physical pin **6**) and **NO** to BCM GPIO **17** (physical pin **11**).
+   (physical pin **6**) and **NO** to BCM GPIO **22** (physical pin **15**).
    Use the switch contacts. The Pi provides an internal pull-up.
 2. Boot the Pi and SSH in as the user you configured in Imager. Use the
    Pi's IP address if the hostname does not resolve.
@@ -151,9 +151,12 @@ journalctl --user -u bedside-player-update-check.service -n 40 --no-pager
 ## Optional Bluetooth connection LED
 
 Wire a plain LED and resistor as shown in the [wiring diagram](#wiring-diagram).
-Add `"connection_led_gpio": 27` to `~/.config/bedside-player/config.json`
-and run `systemctl --user restart bedside-player`. Use `null` to disable
-the LED. GPIO 17 remains the arcade-button input.
+New installations set `"gpio": 22` and `"connection_led_gpio": 23`.
+Updates preserve existing GPIO settings. To move both wires on an existing
+installation, shut down and unplug the Pi before rewiring. After booting,
+set those two values in `~/.config/bedside-player/config.json` and run
+`systemctl --user restart bedside-player`. Set `"connection_led_gpio": null`
+to disable the LED.
 
 The LED lights when the selected earbuds have a Bluetooth audio output on
 the Pi, even with playback stopped. It turns off when that output disappears.
